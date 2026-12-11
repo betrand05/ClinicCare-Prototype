@@ -1,0 +1,84 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function role() {
+      return signedIn() && request.auth.token.role is string
+        ? request.auth.token.role
+        : 'PATIENT';
+    }
+
+    function isRole(r) {
+      return signedIn() && role() == r;
+    }
+
+    function isStaff() {
+      return signedIn() && role() in [
+        'RECEPTION', 'TRIAGE', 'DOCTOR', 'LAB',
+        'PHARMACY', 'CASHIER', 'ADMIN'
+      ];
+    }
+
+    function isAdmin() {
+      return isRole('ADMIN');
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && (request.auth.uid == userId || isStaff());
+      allow create, update: if isAdmin() || (signedIn() && request.auth.uid == userId);
+      allow delete: if isAdmin();
+    }
+
+    match /patients/{patientId} {
+      allow read, write: if signedIn() && (request.auth.uid == patientId || isStaff());
+    }
+
+    match /appointments/{appointmentId} {
+      allow read: if isStaff() || (signedIn() && resource.data.patientId == request.auth.uid);
+      allow create: if isStaff();
+      allow update: if isRole('RECEPTION') || isRole('TRIAGE') || isRole('DOCTOR') || isRole('ADMIN')
+        || (signedIn() && resource.data.patientId == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    match /triage/{recordId} {
+      allow read: if isRole('TRIAGE') || isRole('DOCTOR') || isRole('ADMIN');
+      allow write: if isRole('TRIAGE') || isRole('DOCTOR') || isRole('ADMIN');
+    }
+
+    match /labOrders/{orderId} {
+      allow read: if isRole('LAB') || isRole('DOCTOR') || isRole('ADMIN')
+        || (signedIn() && resource.data.patientId == request.auth.uid);
+      allow create, update: if isRole('LAB') || isRole('DOCTOR') || isRole('ADMIN');
+      allow delete: if isAdmin();
+    }
+
+    match /prescriptions/{prescriptionId} {
+      allow read: if isRole('DOCTOR') || isRole('PHARMACY') || isRole('ADMIN')
+        || (signedIn() && resource.data.patientId == request.auth.uid);
+      allow create, update: if isRole('DOCTOR') || isRole('ADMIN');
+      allow delete: if isAdmin();
+    }
+
+    match /billing/{billId} {
+      allow read: if isRole('CASHIER') || isRole('ADMIN')
+        || (signedIn() && resource.data.patientId == request.auth.uid);
+      allow create, update: if isRole('CASHIER') || isRole('ADMIN');
+      allow delete: if isAdmin();
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if signedIn();
+      allow update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
